@@ -35,6 +35,17 @@ resource "aws_ssm_parameter" "email_password" {
   value_wo_version = var.email_settings_version
 }
 
+# SSM refuses an empty value, so "none" stands for "every search goes to the sending address".
+resource "aws_ssm_parameter" "email_recipients" {
+  #checkov:skip=CKV_AWS_337:SecureString with the AWS managed key; a customer-managed key costs $1 a month
+
+  name             = "/${var.name}/email/recipients"
+  description      = "Other addresses for ${var.name} searches, as search=address entries"
+  type             = "SecureString"
+  value_wo         = var.email_recipients == "" ? "none" : var.email_recipients
+  value_wo_version = var.email_settings_version
+}
+
 # Jobs already sent. 5/5 capacity is inside the always-free 25/25; the TTL clears old items.
 resource "aws_dynamodb_table" "seen" {
   #checkov:skip=CKV_AWS_28:Point-in-time recovery is paid; losing this table only means a few repeat alerts

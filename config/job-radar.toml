@@ -10,7 +10,7 @@ max_per_run = 30  # the rest wait for the next run
 boards = [
   # Germany
   { source = "greenhouse", id = "n26", name = "N26" },
-  { source = "greenhouse", id = "getyourguide", name = "GetYourGuide" },
+  { source = "ashby", id = "getyourguide", name = "GetYourGuide" },
   { source = "greenhouse", id = "celonis", name = "Celonis" },
   { source = "greenhouse", id = "sumup", name = "SumUp" },
   { source = "greenhouse", id = "hellofresh", name = "HelloFresh" },
@@ -68,40 +68,6 @@ max_age_days = 45  # feeds only: company boards list open jobs, some for years
 drop_if_sponsorship_excluded = true
 skip_german_ads = true
 
-# Python regexes, case-insensitive. A title needs one include match and no exclude match.
-# Junior, mid and senior roles all pass; staff level and above don't.
-title_include = [
-  '\bdev\s?-?(sec)?ops\b',
-  '\b(ml|llm)\s?-?ops\b',
-  '\bsite[\s-]reliability\b',
-  '\bsre\b',
-  '\bplatform\s+(engineer|engineering|reliability|infrastructure)',
-  '\binfrastructure\s+(engineer|developer|platform|operations|automation)',
-  '\bcloud\s+(security\s+)?(engineer|infrastructure|platform|operations|support\s+engineer|field\s+engineer|developer|architect)',
-  '\b(aws|azure|gcp|google\s+cloud)\s+(cloud\s+)?(engineer|architect|administrator|specialist)\b',
-  '\bengineer\b[^|]*\binfrastructure\b',
-  '\b(linux|unix|systems?)[\s-]?administrator\b',
-  '\bsysadmin\b',
-  '^(?=.*\blinux\b).*\b(engineer|specialist)\b',
-  # "Systems engineer" on its own is often aerospace or medical work, so it needs an IT word too.
-  '^(?=.*\b(it|linux|unix|windows|cloud|infrastructure|network|networking|hosting|web|platform|servers?|storage|devops|vmware|email)\b).*\bsystems?[\s-]?engineer\b',
-  '\b(kubernetes|k8s)\b',
-  '\b(release|build|ci/?cd)\s+engineer',
-  '\b(production|observability|reliability)\s+engineer\b',
-]
-
-title_exclude = [
-  '\b(staff|principal|distinguished)\b',
-  '\b(head|director|vp|vice\s+president|chief)\b',
-  '\bmanager\b',
-  '\b(intern|internship|working\s+student|werkstudent|praktik\w*|apprentice\w*)\b',
-  '\b(freelance|freelancer)\b',  # self-employed work comes with no visa
-  '\b(sales|presales|pre-sales|account\s+executive|business\s+development|alliances?|marketing|recruit\w*)\b',
-  '\bsolutions?\s+(engineer|architect|consultant)\b',
-  '\b(embedded|firmware|hardware|electrical|mechanical|avionics|aerospace)\b',
-  '\b(mobile|ios|android|react\s+native|frontend|front-end)\b',
-]
-
 # On-site, hybrid and country-limited remote roles must mention one of these. Some place names
 # are left out because they also exist elsewhere: Cambridge (MA), York (New York), Wales (New
 # South Wales), Victoria (Australia), Hamilton (New Zealand), Ontario (California). Jobs there
@@ -143,27 +109,79 @@ remote_regions = ["worldwide", "anywhere", "global", "emea", "africa", "nigeria"
 # Flagged in the digest, not dropped.
 flag_languages = ["german", "dutch", "lithuanian", "romanian", "polish", "french"]
 
-# Your skills, compared with the tools each ad names (the list is in src/jobradar/skills.py; other
-# names match as whole words). Each job gets a fit score, and the digest sorts by it within each
-# sponsorship group.
-[profile]
+# Each search is its own email. Titles are Python regexes, case-insensitive: a title needs one
+# include match and no exclude match. Skills give each job a fit score (the list is in
+# src/jobradar/skills.py; other names match as whole words). A search goes to EMAIL_ADDRESS
+# unless the EMAIL_RECIPIENTS secret names other addresses for it (see the README).
+[searches.devops]
+title = "DevOps"
+# Junior, mid and senior roles all pass; staff level and above don't.
+title_include = [
+  '\bdev\s?-?(sec)?ops\b',
+  '\b(ml|llm)\s?-?ops\b',
+  '\bsite[\s-]reliability\b',
+  '\bsre\b',
+  '\bplatform\s+(engineer|engineering|reliability|infrastructure)',
+  '\binfrastructure\s+(engineer|developer|platform|operations|automation)',
+  '\bcloud\s+(security\s+)?(engineer|infrastructure|platform|operations|support\s+engineer|field\s+engineer|developer|architect)',
+  '\b(aws|azure|gcp|google\s+cloud)\s+(cloud\s+)?(engineer|architect|administrator|specialist)\b',
+  '\bengineer\b[^|]*\binfrastructure\b',
+  '\b(linux|unix|systems?)[\s-]?administrator\b',
+  '\bsysadmin\b',
+  '^(?=.*\blinux\b).*\b(engineer|specialist)\b',
+  # "Systems engineer" on its own is often aerospace or medical work, so it needs an IT word too.
+  '^(?=.*\b(it|linux|unix|windows|cloud|infrastructure|network|networking|hosting|web|platform|servers?|storage|devops|vmware|email)\b).*\bsystems?[\s-]?engineer\b',
+  '\b(kubernetes|k8s)\b',
+  '\b(release|build|ci/?cd)\s+engineer',
+  '\b(production|observability|reliability)\s+engineer\b',
+]
+
+title_exclude = [
+  '\b(staff|principal|distinguished)\b',
+  '\b(head|director|vp|vice\s+president|chief)\b',
+  '\bmanager\b',
+  '\b(intern|internship|working\s+student|werkstudent|praktik\w*|apprentice\w*)\b',
+  '\b(freelance|freelancer)\b',  # self-employed work comes with no visa
+  '\b(sales|presales|pre-sales|account\s+executive|business\s+development|alliances?|marketing|recruit\w*)\b',
+  '\bsolutions?\s+(engineer|architect|consultant)\b',
+  '\b(embedded|firmware|hardware|electrical|mechanical|avionics|aerospace)\b',
+  '\b(mobile|ios|android|react\s+native|frontend|front-end)\b',
+  '\bproduct\s+owner\b',  # product roles have their own search
+]
+
 skills = [
   "AWS", "Azure", "Serverless", "Terraform", "Ansible", "Docker", "Kubernetes", "Azure DevOps",
   "GitHub Actions", "GitLab CI", "Jenkins", "ArgoCD", "Semgrep", "Trivy", "Checkov", "SonarQube",
   "Datadog", "Prometheus", "Grafana", "Python", "C#", ".NET", "PostgreSQL", "SQL Server", "MySQL",
 ]
 
+[searches.product]
+title = "product"
+# Product managers and product owners, junior to senior.
+title_include = [
+  '\bproduct\s+(manager|owner)\b',
+  '\bprodukt\s*(manager|owner)\b',
+]
+
+title_exclude = [
+  '\b(head|director|vp|vice\s+president|chief|cpo)\b',
+  '\b(group|principal|staff|distinguished)\b',
+  '\b(intern|internship|working\s+student|werkstudent|praktik\w*|apprentice\w*|trainee)\b',
+  '\b(freelance|freelancer)\b',  # self-employed work comes with no visa
+]
+
 # Job feeds that list many employers. Set enabled = false to turn one off.
 [feeds.arbeitnow]
 pages = 3
 
-# Germany's federal job board, without recruitment and temp agencies.
+# Germany's federal job board, without recruitment and temp agencies. DevOps searches only: its
+# product ads are nearly all in German, which skip_german_ads drops.
 [feeds.bundesagentur]
 searches = ["DevOps", "Site Reliability", "Cloud Engineer", "Platform Engineer", "Kubernetes", "Infrastructure Engineer", "Linux Administrator"]
 days = 1  # ads since yesterday; the API only takes 0, 1, 7, 14 or 28
 
 [feeds.jobicy]
-tags = ["devops", "sre", "kubernetes", "cloud"]
+tags = ["devops", "sre", "kubernetes", "cloud", "product manager"]
 
 [feeds.weworkremotely]
-enabled = true
+categories = ["devops", "product"]

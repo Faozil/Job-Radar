@@ -7,7 +7,7 @@ from typing import Any
 
 from . import metrics
 from .config import AppConfig, load_config
-from .notify import EmailNotifier
+from .notify import EmailNotifier, parse_recipients
 from .pipeline import run
 from .sources import build_sources
 from .store import DynamoStore
@@ -34,11 +34,14 @@ def _config() -> AppConfig:
     return _cache["config"]
 
 
-def _notifier() -> EmailNotifier:
+def _notifier(config: AppConfig) -> EmailNotifier:
     if "notifier" not in _cache:
+        recipients_param = os.environ.get("EMAIL_RECIPIENTS_PARAM")
+        recipients = _ssm_value(recipients_param) if recipients_param else ""
         _cache["notifier"] = EmailNotifier(
             address=_ssm_value(os.environ["EMAIL_ADDRESS_PARAM"]),
             password=_ssm_value(os.environ["EMAIL_PASSWORD_PARAM"]),
+            recipients=parse_recipients(recipients, (s.name for s in config.searches)),
         )
     return _cache["notifier"]
 
@@ -47,9 +50,9 @@ def lambda_handler(event: dict[str, Any] | None, context: Any) -> dict[str, obje
     config = _config()
     result = run(
         build_sources(config),
-        config.filters,
+        config.searches,
         DynamoStore(os.environ["SEEN_TABLE"]),
-        _notifier(),
+        _notifier(config),
         max_per_run=config.max_per_run,
     )
     metrics.emit(result, os.environ.get("AWS_LAMBDA_FUNCTION_NAME", "job-radar"))

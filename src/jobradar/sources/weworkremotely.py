@@ -1,4 +1,4 @@
-"""We Work Remotely's public RSS feed of DevOps and sysadmin jobs."""
+"""We Work Remotely's public RSS feeds, one per job category."""
 
 from __future__ import annotations
 
@@ -11,18 +11,25 @@ from ..models import Job
 from ..text import html_to_text, parse_datetime, unique
 from .base import Source
 
-FEED = "https://weworkremotely.com/categories/remote-devops-sysadmin-jobs.rss"
+# Short names for the slugs in weworkremotely.com/categories/remote-<slug>-jobs.rss
+CATEGORIES = {"devops": "devops-sysadmin", "product": "product"}
 
 
 class WeWorkRemotelyFeed(Source):
     source = "weworkremotely"
 
-    def __init__(self, fetch: Callable[[str], bytes] | None = None) -> None:
-        super().__init__("devops", "We Work Remotely")
+    def __init__(
+        self, category: str = "devops", fetch: Callable[[str], bytes] | None = None
+    ) -> None:
+        if category not in CATEGORIES:
+            raise ValueError(
+                f"weworkremotely: unknown category {category!r}, use one of {sorted(CATEGORIES)}"
+            )
+        super().__init__(category, "We Work Remotely")
         self._download = fetch or fetch_url
 
     def url(self) -> str:
-        return FEED
+        return f"https://weworkremotely.com/categories/remote-{CATEGORIES[self.board]}-jobs.rss"
 
     def fetch(self) -> list[Job]:
         return self.parse(self._download(self.url()))

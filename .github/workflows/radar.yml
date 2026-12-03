@@ -1,7 +1,8 @@
 name: Radar on GitHub Actions
 
 # Run it by hand for a dry run, or uncomment the schedule to use it instead of AWS (turn the AWS
-# schedule off first, and add the EMAIL_ADDRESS and EMAIL_APP_PASSWORD repository secrets).
+# schedule off first, and add the EMAIL_ADDRESS and EMAIL_APP_PASSWORD repository secrets, plus
+# EMAIL_RECIPIENTS if a search goes to another address).
 # GitHub pauses scheduled workflows after 60 days without commits.
 
 on:
@@ -51,6 +52,7 @@ jobs:
         env:
           EMAIL_ADDRESS: ${{ secrets.EMAIL_ADDRESS }}
           EMAIL_APP_PASSWORD: ${{ secrets.EMAIL_APP_PASSWORD }}
+          EMAIL_RECIPIENTS: ${{ secrets.EMAIL_RECIPIENTS }}
         run: python -m jobradar run --state .state/seen.json
 
       - name: Save the list of jobs already sent

@@ -55,7 +55,7 @@ from jobradar.models import (
     ],
 )
 def test_titles_that_match(app_config, title):
-    assert title_ok(make_job(title=title), app_config.filters)
+    assert title_ok(make_job(title=title), app_config.search("devops").filters)
 
 
 @pytest.mark.parametrize(
@@ -80,10 +80,11 @@ def test_titles_that_match(app_config, title):
         "Senior DevOps Engineer - Repository Migration (Freelance)",
         "Solutions Engineer, Cloud Infrastructure",
         "Senior Mobile Engineer - React Native, Platform/Infrastructure (all genders)",
+        "Product Owner - Cloud Platform",
     ],
 )
 def test_titles_that_do_not_match(app_config, title):
-    assert not title_ok(make_job(title=title), app_config.filters)
+    assert not title_ok(make_job(title=title), app_config.search("devops").filters)
 
 
 @pytest.mark.parametrize(
@@ -114,7 +115,7 @@ def test_titles_that_do_not_match(app_config, title):
 )
 def test_locations_that_match(app_config, locations, remote, title):
     job = make_job(locations=locations, remote=remote, title=title)
-    assert location_ok(job, app_config.filters)
+    assert location_ok(job, app_config.search("devops").filters)
 
 
 @pytest.mark.parametrize(
@@ -135,7 +136,7 @@ def test_locations_that_match(app_config, locations, remote, title):
     ],
 )
 def test_locations_that_do_not_match(app_config, locations):
-    assert not location_ok(make_job(locations=locations), app_config.filters)
+    assert not location_ok(make_job(locations=locations), app_config.search("devops").filters)
 
 
 def test_location_terms_respect_word_boundaries():
@@ -207,13 +208,20 @@ def test_sponsorship_classification(text, expected):
 
 
 def test_language_flags(app_config):
-    assert language_flags("Fluent German is a must.", app_config.filters) == ["Asks for German"]
-    assert language_flags("Dutch: C1 level required.", app_config.filters) == ["Asks for Dutch"]
-    assert language_flags("Bilingual (French and English).", app_config.filters) == [
-        "Asks for French"
+    assert language_flags("Fluent German is a must.", app_config.search("devops").filters) == [
+        "Asks for German"
     ]
-    assert language_flags("Gute Deutschkenntnisse are nice.", app_config.filters) == []
-    assert language_flags("We speak English.", app_config.filters) == []
+    assert language_flags("Dutch: C1 level required.", app_config.search("devops").filters) == [
+        "Asks for Dutch"
+    ]
+    assert language_flags(
+        "Bilingual (French and English).", app_config.search("devops").filters
+    ) == ["Asks for French"]
+    assert (
+        language_flags("Gute Deutschkenntnisse are nice.", app_config.search("devops").filters)
+        == []
+    )
+    assert language_flags("We speak English.", app_config.search("devops").filters) == []
 
 
 def test_ad_written_in_german_is_flagged(app_config):
@@ -224,7 +232,7 @@ def test_ad_written_in_german_is_flagged(app_config):
         "die Zukunft der Firma mitgestaltest. Das ist nicht nur ein Job, sondern eine Chance "
         "für dich und für uns. Bei uns bekommst du eine faire Bezahlung und ein tolles Team."
     )
-    assert "Ad is in German" in language_flags(german, app_config.filters)
+    assert "Ad is in German" in language_flags(german, app_config.search("devops").filters)
 
 
 def test_apply_filters_end_to_end(app_config):
@@ -236,7 +244,7 @@ def test_apply_filters_end_to_end(app_config):
         make_job(job_id="5", source="arbeitnow", published_at=NOW - timedelta(days=90)),
         make_job(job_id="6", published_at=None),
     ]
-    matched = apply_filters(jobs, app_config.filters, now=NOW)
+    matched = apply_filters(jobs, app_config.search("devops").filters, now=NOW)
     assert [job.job_id for job in matched] == ["1", "6"]
     assert matched[0].sponsorship == SPONSORSHIP_OFFERED
 
@@ -287,5 +295,41 @@ def test_the_age_limit_only_applies_to_feeds(app_config):
     years_ago = NOW - timedelta(days=900)
     board_job = make_job(job_id="1", published_at=years_ago)
     feed_job = make_job(job_id="2", source="arbeitnow", board="feed", published_at=years_ago)
-    matched = prefilter([board_job, feed_job], app_config.filters, now=NOW)
+    matched = prefilter([board_job, feed_job], app_config.search("devops").filters, now=NOW)
     assert [job.job_id for job in matched] == ["1"]
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Product Manager",
+        "Senior Product Manager, Payments",
+        "Associate Product Manager",
+        "Technical Product Manager - Developer Platform",
+        "Lead Product Manager",
+        "Product Owner (m/w/d)",
+        "Produktmanager (m/w/d)",
+    ],
+)
+def test_product_titles_that_match(app_config, title):
+    assert title_ok(make_job(title=title), app_config.search("product").filters)
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Group Product Manager",
+        "Principal Product Manager",
+        "Staff Product Manager, Search",
+        "Director of Product Management",
+        "VP Product Management",
+        "Product Manager Intern",
+        "Working Student Product Owner",
+        "Freelance Product Owner",
+        "Product Marketing Manager",
+        "Project Manager",
+        "Senior Product Designer",
+    ],
+)
+def test_product_titles_that_do_not_match(app_config, title):
+    assert not title_ok(make_job(title=title), app_config.search("product").filters)

@@ -1,15 +1,17 @@
 from __future__ import annotations
 
+import copy
 import logging
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 
-from .filters import FilterConfig, classify, prefilter
+from .config import Search
+from .filters import classify, prefilter
 from .http import NotFoundError
 from .models import FEEDS, SPONSORSHIP_OFFERED, SPONSORSHIP_UNCLEAR, Job
-from .notify import Notifier
+from .notify import Notifier, NotifyError
 from .sources import Source
 from .store import SeenStore
 from .text import normalise
@@ -32,6 +34,7 @@ class RunResult:
     notified: int = 0
     failed: list[str] = field(default_factory=list)
     errors: dict[str, str] = field(default_factory=dict)
+    searches: dict[str, dict[str, int]] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -39,7 +42,7 @@ class RunResult:
 
 def run(
     sources: Sequence[Source],
-    filters: FilterConfig,
+    searches: Sequence[Search],
     store: SeenStore,
     notifier: Notifier,
     *,
@@ -55,20 +58,50 @@ def run(
         raise AllSourcesFailedError("; ".join(f"{k}: {v}" for k, v in result.errors.items()))
     result.fetched = len(jobs)
 
-    candidates = _dedupe(prefilter(jobs, filters, now=now))
-    seen = store.seen_keys(job.key for job in candidates)
-    unseen = [job for job in candidates if job.key not in seen]
+    candidates = {
+        search.name: _dedupe(prefilter(jobs, search.filters, now=now)) for search in searches
+    }
+    everyone = {job.key: job for found in candidates.values() for job in found}
+    # Every search checks before any marks, so a role two searches match goes to both.
+    seen = store.seen_keys(everyone)
+    unseen = [job for key, job in everyone.items() if key not in seen]
     # Some listings leave out the ad text, so it is fetched only for jobs that could still be sent.
-    new_jobs = sorted(classify(_describe(unseen, sources, result, workers), filters), key=_priority)
-    result.matched = len(candidates) - len(unseen) + len(new_jobs)
-    result.new = len(new_jobs)
+    readable = {job.key for job in _describe(unseen, sources, result, workers)}
 
-    to_send = new_jobs[:max_per_run]
-    if to_send:
-        notifier.send(to_send, extra=len(new_jobs) - len(to_send), failed=sorted(result.failed))
-        if save:  # only after a successful send, so a failed send is retried next run
-            store.mark_seen(to_send, now)
-    result.notified = len(to_send)
+    send_errors: list[NotifyError] = []
+    for search in searches:
+        found = candidates[search.name]
+        # Copies, because each search scores the same ad against its own skills.
+        mine = [copy.copy(job) for job in found if job.key in readable]
+        new_jobs = sorted(classify(mine, search.filters), key=_priority)
+        to_send = new_jobs[:max_per_run]
+        counts = {
+            "matched": sum(job.key in seen for job in found) + len(new_jobs),
+            "new": len(new_jobs),
+            "notified": 0,
+        }
+        result.searches[search.name] = counts
+        if to_send:
+            try:
+                notifier.send(
+                    to_send,
+                    extra=len(new_jobs) - len(to_send),
+                    failed=sorted(result.failed),
+                    search=search,
+                )
+            except NotifyError as exc:
+                send_errors.append(exc)
+                continue
+            if save:  # only after a successful send, so a failed send is retried next run
+                store.mark_seen(to_send, now)
+            counts["notified"] = len(to_send)
+
+    for counts in result.searches.values():
+        result.matched += counts["matched"]
+        result.new += counts["new"]
+        result.notified += counts["notified"]
+    if send_errors:
+        raise send_errors[0]
     return result
 
 

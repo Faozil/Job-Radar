@@ -28,7 +28,7 @@ class RecordingNotifier:
     def __init__(self):
         self.sent = []
 
-    def send(self, jobs, *, extra=0, failed=()):
+    def send(self, jobs, *, extra=0, failed=(), search=None):
         self.sent.extend(jobs)
 
 
@@ -46,7 +46,7 @@ def lambda_env(monkeypatch):
 def test_lambda_handler_runs_the_pipeline_and_emits_metrics(monkeypatch, capsys, lambda_env):
     notifier = RecordingNotifier()
     store = MemoryStore()
-    monkeypatch.setattr(handler, "_notifier", lambda: notifier)
+    monkeypatch.setattr(handler, "_notifier", lambda config: notifier)
     monkeypatch.setattr(handler, "DynamoStore", lambda table: store)
     monkeypatch.setattr(handler, "build_sources", lambda config: [StaticSource([make_job()])])
 
@@ -69,13 +69,31 @@ def test_secrets_are_read_once_per_container(monkeypatch, lambda_env):
             return {"Parameter": {"Value": value}}
 
     handler._cache["ssm"] = FakeSsm()
-    first = handler._notifier()
-    second = handler._notifier()
+    config = handler._config()
+    first = handler._notifier(config)
+    second = handler._notifier(config)
     assert first is second
     assert calls == [
         ("/job-radar/email/address", True),
         ("/job-radar/email/app-password", True),
     ]
+
+
+def test_recipients_are_read_when_the_parameter_exists(monkeypatch, lambda_env):
+    monkeypatch.setenv("EMAIL_RECIPIENTS_PARAM", "/job-radar/email/recipients")
+    values = {
+        "/job-radar/email/address": "me@example.com",
+        "/job-radar/email/app-password": "app-password",
+        "/job-radar/email/recipients": "product=pm@example.com",
+    }
+
+    class FakeSsm:
+        def get_parameter(self, Name, WithDecryption):
+            return {"Parameter": {"Value": values[Name]}}
+
+    handler._cache["ssm"] = FakeSsm()
+    notifier = handler._notifier(handler._config())
+    assert notifier._recipients == {"product": ["pm@example.com"]}
 
 
 def test_emf_record_shape():
@@ -145,3 +163,11 @@ def test_cli_test_email_reports_a_failed_login(monkeypatch, capsys, email_env):
     monkeypatch.setattr(cli.EmailNotifier, "send_test", refuse)
     assert cli.main(["test-email"]) == 1
     assert "login refused" in capsys.readouterr().err
+
+
+def test_cli_rejects_recipients_for_an_unknown_search(monkeypatch, capsys, email_env):
+    monkeypatch.setenv("EMAIL_RECIPIENTS", "marketing=pm@example.com")
+    assert cli.main(["run"]) == 2
+    error = capsys.readouterr().err
+    assert "unknown search 'marketing'" in error
+    assert "pm@example.com" not in error

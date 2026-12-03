@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import html
+import re
 import smtplib
 import ssl
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from email.message import EmailMessage
 from email.utils import format_datetime, formataddr, make_msgid
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .models import (
     SPONSORSHIP_EXCLUDED,
@@ -17,6 +18,9 @@ from .models import (
     Job,
 )
 
+if TYPE_CHECKING:
+    from .config import Search
+
 SPONSORSHIP_LABELS = {
     SPONSORSHIP_OFFERED: "Mentions visa or relocation support",
     SPONSORSHIP_UNCLEAR: "Sponsorship unclear, check the ad",
@@ -25,13 +29,49 @@ SPONSORSHIP_LABELS = {
 }
 
 
+_ADDRESS = re.compile(r"^[^@\s,;=]+@[^@\s,;=]+\.[^@\s,;=]+$")
+
+
 class NotifyError(Exception):
     """The digest could not be delivered."""
 
 
 class Notifier:
-    def send(self, jobs: Sequence[Job], *, extra: int = 0, failed: Sequence[str] = ()) -> None:
+    def send(
+        self,
+        jobs: Sequence[Job],
+        *,
+        extra: int = 0,
+        failed: Sequence[str] = (),
+        search: Search | None = None,
+    ) -> None:
         raise NotImplementedError
+
+
+def parse_recipients(text: str, searches: Iterable[str]) -> dict[str, list[str]]:
+    """Read "search=address" entries separated by ";", with "," between addresses.
+
+    A search without an entry goes to the sending address. Errors never repeat an address,
+    because they end up in logs.
+    """
+    names = sorted(searches)
+    recipients: dict[str, list[str]] = {}
+    if text.strip().lower() in {"", "none"}:
+        return recipients
+    for entry in text.split(";"):
+        if not entry.strip():
+            continue
+        name, sep, addresses = entry.partition("=")
+        if not sep:
+            raise ValueError("EMAIL_RECIPIENTS: use search=address entries separated by ;")
+        name = name.strip().lower()
+        if name not in names:
+            raise ValueError(f"EMAIL_RECIPIENTS: unknown search {name!r}, use one of {names}")
+        found = [address.strip() for address in addresses.split(",") if address.strip()]
+        if not found or not all(_ADDRESS.match(address) for address in found):
+            raise ValueError(f"EMAIL_RECIPIENTS: check the addresses for {name!r}")
+        recipients[name] = found
+    return recipients
 
 
 def location_summary(job: Job, limit: int = 3) -> str:
@@ -109,38 +149,42 @@ def build_email(
     jobs: Sequence[Job],
     *,
     address: str,
+    to: Sequence[str] = (),
+    title: str = "",
     extra: int = 0,
     failed: Sequence[str] = (),
     now: datetime | None = None,
 ) -> EmailMessage:
     now = now or datetime.now(UTC)
     total = len(jobs) + extra
+    roles = f"{title} role" if title else "role"
     # The date keeps Gmail from threading every digest into one conversation.
-    subject = f"Job Radar: {total} new role{'' if total == 1 else 's'} ({now.day} {now:%b})"
-    message = _new_message(address, subject, now)
+    subject = f"Job Radar: {total} new {roles}{'' if total == 1 else 's'} ({now.day} {now:%b})"
+    message = _new_message(address, subject, now, to)
     message.set_content(plain_text(jobs, extra=extra, failed=failed))
     message.add_alternative(html_text(jobs, extra=extra, failed=failed), subtype="html")
     return message
 
 
-def _new_message(address: str, subject: str, now: datetime) -> EmailMessage:
+def _new_message(address: str, subject: str, now: datetime, to: Sequence[str] = ()) -> EmailMessage:
     message = EmailMessage()
     message["Subject"] = subject
     message["From"] = formataddr(("Job Radar", address))
-    message["To"] = address
+    message["To"] = ", ".join(to) if to else address
     message["Date"] = format_datetime(now)
     message["Message-ID"] = make_msgid(domain=address.rpartition("@")[2])
     return message
 
 
 class EmailNotifier(Notifier):
-    """Emails the digest from the address to itself, over SMTP with TLS."""
+    """Emails each search's digest over SMTP with TLS, to its recipients or the address itself."""
 
     def __init__(
         self,
         address: str,
         password: str,
         *,
+        recipients: Mapping[str, Sequence[str]] | None = None,
         host: str = "smtp.gmail.com",
         port: int = 465,
         smtp: Callable[..., Any] = smtplib.SMTP_SSL,
@@ -150,13 +194,30 @@ class EmailNotifier(Notifier):
             raise ValueError("An email address and an app password are required")
         self._address = address.strip()
         self._password = "".join(password.split())  # Google shows app passwords in groups of four
+        self._recipients = {name: list(to) for name, to in (recipients or {}).items()}
         self._host = host
         self._port = port
         self._smtp = smtp
         self._timeout = timeout
 
-    def send(self, jobs: Sequence[Job], *, extra: int = 0, failed: Sequence[str] = ()) -> None:
-        self._deliver(build_email(jobs, address=self._address, extra=extra, failed=failed))
+    def send(
+        self,
+        jobs: Sequence[Job],
+        *,
+        extra: int = 0,
+        failed: Sequence[str] = (),
+        search: Search | None = None,
+    ) -> None:
+        to = self._recipients.get(search.name, ()) if search else ()
+        message = build_email(
+            jobs,
+            address=self._address,
+            to=to,
+            title=search.title if search else "",
+            extra=extra,
+            failed=failed,
+        )
+        self._deliver(message)
 
     def send_test(self) -> None:
         message = _new_message(self._address, "Job Radar test", datetime.now(UTC))
@@ -184,6 +245,14 @@ class ConsoleNotifier(Notifier):
     def __init__(self, write: Callable[[str], Any] = print) -> None:
         self._write = write
 
-    def send(self, jobs: Sequence[Job], *, extra: int = 0, failed: Sequence[str] = ()) -> None:
-        self._write(f"{len(jobs) + extra} new role(s)\n")
+    def send(
+        self,
+        jobs: Sequence[Job],
+        *,
+        extra: int = 0,
+        failed: Sequence[str] = (),
+        search: Search | None = None,
+    ) -> None:
+        roles = f"{search.title} role(s)" if search else "role(s)"
+        self._write(f"== {len(jobs) + extra} new {roles}\n")
         self._write(plain_text(jobs, extra=extra, failed=failed))

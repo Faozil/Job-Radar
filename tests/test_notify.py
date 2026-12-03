@@ -14,6 +14,7 @@ from jobradar.notify import (
     NotifyError,
     build_email,
     location_summary,
+    parse_recipients,
 )
 
 ADDRESS = "me@example.com"
@@ -147,3 +148,52 @@ def test_console_notifier_prints_plain_text():
     assert "DevOps Engineer" in output
     assert "https://example.com/jobs/1" in output
     assert "Could not read: lever/x" in output
+
+
+SEARCH_NAMES = ["devops", "product"]
+
+
+def test_recipients_are_read_per_search():
+    text = " product = pm@example.com, other@example.org ; devops=me@example.com;"
+    assert parse_recipients(text, SEARCH_NAMES) == {
+        "product": ["pm@example.com", "other@example.org"],
+        "devops": ["me@example.com"],
+    }
+    assert parse_recipients("", SEARCH_NAMES) == {}
+    assert parse_recipients("none", SEARCH_NAMES) == {}
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("pm@example.com", "search=address"),
+        ("marketing=pm@example.com", "unknown search 'marketing'"),
+        ("product=pm@example", "check the addresses for 'product'"),
+        ("product=", "check the addresses for 'product'"),
+    ],
+)
+def test_bad_recipients_are_rejected_without_repeating_addresses(text, message):
+    with pytest.raises(ValueError, match=message) as error:
+        parse_recipients(text, SEARCH_NAMES)
+    assert "pm@" not in str(error.value)
+
+
+def test_each_search_goes_to_its_recipients(app_config):
+    log = []
+    notifier = EmailNotifier(
+        ADDRESS, APP_PASSWORD, recipients={"product": ["pm@example.com"]}, smtp=fake_smtp(log)
+    )
+    notifier.send([make_job(title="Product Manager")], search=app_config.search("product"))
+    notifier.send([make_job()], search=app_config.search("devops"))
+    sent = [entry[1] for entry in log if entry[0] == "send"]
+    assert [(m["To"], m["From"]) for m in sent] == [
+        ("pm@example.com", f"Job Radar <{ADDRESS}>"),
+        (ADDRESS, f"Job Radar <{ADDRESS}>"),
+    ]
+    assert sent[0]["Subject"].startswith("Job Radar: 1 new product role (")
+    assert sent[1]["Subject"].startswith("Job Radar: 1 new DevOps role (")
+
+
+def test_console_notifier_names_the_search(app_config, capsys):
+    ConsoleNotifier().send([make_job()], extra=2, search=app_config.search("devops"))
+    assert capsys.readouterr().out.startswith("== 3 new DevOps role(s)")

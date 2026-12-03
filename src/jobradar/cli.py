@@ -8,10 +8,10 @@ import sys
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
-from .config import load_config
+from .config import AppConfig, load_config
 from .filters import prefilter
 from .http import NotFoundError
-from .notify import ConsoleNotifier, EmailNotifier, Notifier, NotifyError
+from .notify import ConsoleNotifier, EmailNotifier, Notifier, NotifyError, parse_recipients
 from .pipeline import run
 from .sources import build_sources
 from .store import FileStore, MemoryStore, SeenStore
@@ -39,16 +39,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _run(args)
     if args.command == "check-boards":
         return _check_boards(args)
-    return _test_email()
+    return _test_email(args)
 
 
-def _email_notifier() -> EmailNotifier | None:
+def _email_notifier(config: AppConfig) -> EmailNotifier | None:
     address = os.environ.get("EMAIL_ADDRESS", "")
     password = os.environ.get("EMAIL_APP_PASSWORD", "")
     if not address or not password:
         print("Set EMAIL_ADDRESS and EMAIL_APP_PASSWORD first (see the README).", file=sys.stderr)
         return None
-    return EmailNotifier(address, password)
+    try:
+        recipients = parse_recipients(
+            os.environ.get("EMAIL_RECIPIENTS", ""), (search.name for search in config.searches)
+        )
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return None
+    return EmailNotifier(address, password, recipients=recipients)
 
 
 def _run(args: argparse.Namespace) -> int:
@@ -59,13 +66,13 @@ def _run(args: argparse.Namespace) -> int:
         if args.all:
             store = MemoryStore()
     else:
-        notifier = _email_notifier()
+        notifier = _email_notifier(config)
     if notifier is None:
         return 2
 
     result = run(
         build_sources(config),
-        config.filters,
+        config.searches,
         store,
         notifier,
         max_per_run=config.max_per_run,
@@ -95,14 +102,17 @@ def _check_boards(args: argparse.Namespace) -> int:
             print(f"ERROR      {source.label}: {exc}")
             problems += 1
             continue
-        candidates = prefilter(jobs, config.filters, now=now)
-        print(f"OK         {source.label:<32} {len(jobs):>4} jobs {len(candidates):>3} candidates")
+        found = " · ".join(
+            f"{search.name} {len(prefilter(jobs, search.filters, now=now))}"
+            for search in config.searches
+        )
+        print(f"OK         {source.label:<32} {len(jobs):>4} jobs, candidates: {found}")
     print(f"\n{problems} board(s) need attention" if problems else "\nAll boards answered")
     return 1 if problems else 0
 
 
-def _test_email() -> int:
-    notifier = _email_notifier()
+def _test_email(args: argparse.Namespace) -> int:
+    notifier = _email_notifier(load_config(args.config))
     if notifier is None:
         return 2
     try:

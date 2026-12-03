@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -16,8 +17,21 @@ FEED_SETTINGS: dict[str, dict[str, type]] = {
     "arbeitnow": {"pages": int},
     "bundesagentur": {"searches": list, "days": int},
     "jobicy": {"tags": list},
-    "weworkremotely": {},
+    "weworkremotely": {"categories": list},
 }
+# Rules every search shares; title rules and skills belong to each search.
+SHARED_FILTERS = frozenset(
+    {
+        "locations",
+        "remote_regions",
+        "flag_languages",
+        "max_age_days",
+        "drop_if_sponsorship_excluded",
+        "skip_german_ads",
+    }
+)
+SEARCH_SETTINGS = frozenset({"title", "title_include", "title_exclude", "skills"})
+SEARCH_NAME = re.compile(r"^[a-z][a-z0-9_-]{0,30}$")
 
 
 @dataclass(frozen=True)
@@ -29,11 +43,26 @@ class Board:
 
 
 @dataclass(frozen=True)
+class Search:
+    """One kind of role, sent as its own email."""
+
+    name: str
+    title: str
+    filters: FilterConfig
+
+
+@dataclass(frozen=True)
 class AppConfig:
     boards: tuple[Board, ...]
-    filters: FilterConfig
+    searches: tuple[Search, ...]
     feeds: dict[str, dict[str, Any]] = field(default_factory=dict)
     max_per_run: int = 30
+
+    def search(self, name: str) -> Search:
+        for search in self.searches:
+            if search.name == name:
+                return search
+        raise KeyError(name)
 
 
 def find_config_path() -> Path:
@@ -57,26 +86,20 @@ def load_config(path: str | Path | None = None) -> AppConfig:
 
 def parse_config(raw: dict[str, Any]) -> AppConfig:
     rules = raw.get("filters") or {}
-    filters = FilterConfig.from_lists(
-        title_include=rules.get("title_include") or [],
-        title_exclude=rules.get("title_exclude") or [],
-        locations=rules.get("locations") or [],
-        remote_regions=rules.get("remote_regions") or [],
-        flag_languages=rules.get("flag_languages") or [],
-        max_age_days=rules.get("max_age_days", 45),
-        drop_if_sponsorship_excluded=rules.get("drop_if_sponsorship_excluded", True),
-        skip_german_ads=rules.get("skip_german_ads", False),
-        skills=_skills(raw.get("profile") or {}),
-    )
-    if not filters.title_include:
-        raise ValueError("filters.title_include needs at least one pattern")
+    unknown = sorted(set(rules) - SHARED_FILTERS)
+    if unknown:
+        raise ValueError(
+            f"filters: unknown setting {unknown[0]!r} (title rules go in [searches.<name>])"
+        )
+    if "profile" in raw:
+        raise ValueError("[profile] skills now go in a search, like [searches.devops]")
 
     max_per_run = int(raw.get("max_per_run", 30))
     if max_per_run < 1:
         raise ValueError("max_per_run must be at least 1")
     return AppConfig(
         boards=_boards(raw.get("boards") or []),
-        filters=filters,
+        searches=_searches(raw.get("searches"), rules),
         feeds=_feeds(raw.get("feeds") or {}),
         max_per_run=max_per_run,
     )
@@ -102,16 +125,36 @@ def _boards(items: list[dict[str, Any]]) -> tuple[Board, ...]:
     return tuple(boards)
 
 
-def _skills(profile: Any) -> list[str]:
-    if not isinstance(profile, dict):
-        raise ValueError("profile must be a table, like [profile]")
-    unknown = sorted(set(profile) - {"skills"})
-    if unknown:
-        raise ValueError(f"profile: unknown setting {unknown[0]!r}")
-    skills = profile.get("skills", [])
-    if not isinstance(skills, list) or not all(isinstance(item, str) for item in skills):
-        raise ValueError("profile.skills must be a list of names")
-    return skills
+def _searches(tables: Any, rules: dict[str, Any]) -> tuple[Search, ...]:
+    if not isinstance(tables, dict) or not tables:
+        raise ValueError("Add at least one search, like [searches.devops] with title_include")
+    searches: list[Search] = []
+    for name, table in tables.items():
+        if not SEARCH_NAME.match(name):
+            raise ValueError(f"searches.{name}: use lowercase letters, digits, - or _")
+        if not isinstance(table, dict):
+            raise ValueError(f"searches.{name} must be a table, like [searches.{name}]")
+        unknown = sorted(set(table) - SEARCH_SETTINGS)
+        if unknown:
+            raise ValueError(f"searches.{name}: unknown setting {unknown[0]!r}")
+        skills = table.get("skills", [])
+        if not isinstance(skills, list) or not all(isinstance(item, str) for item in skills):
+            raise ValueError(f"searches.{name}.skills must be a list of names")
+        filters = FilterConfig.from_lists(
+            title_include=table.get("title_include") or [],
+            title_exclude=table.get("title_exclude") or [],
+            skills=skills,
+            locations=rules.get("locations") or [],
+            remote_regions=rules.get("remote_regions") or [],
+            flag_languages=rules.get("flag_languages") or [],
+            max_age_days=rules.get("max_age_days", 45),
+            drop_if_sponsorship_excluded=rules.get("drop_if_sponsorship_excluded", True),
+            skip_german_ads=rules.get("skip_german_ads", False),
+        )
+        if not filters.title_include:
+            raise ValueError(f"searches.{name}.title_include needs at least one pattern")
+        searches.append(Search(name, str(table.get("title") or name), filters))
+    return tuple(searches)
 
 
 def _feeds(raw: dict[str, Any]) -> dict[str, dict[str, Any]]:

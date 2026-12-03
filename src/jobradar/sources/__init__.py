@@ -51,7 +51,8 @@ def build_sources(config: AppConfig, get: Getter | None = None) -> list[Source]:
         elif name == "jobicy":
             sources.append(JobicyFeed(**settings, get=get))
         elif name == "weworkremotely":
-            sources.append(WeWorkRemotelyFeed(**settings))
+            for category in settings.get("categories", ["devops"]):
+                sources.append(WeWorkRemotelyFeed(category))
         else:
             raise ValueError(f"Unsupported feed {name!r}")
     return sources

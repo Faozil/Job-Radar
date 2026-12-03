@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from jobradar.config import AppConfig, Board
+from jobradar.config import AppConfig, Board, Search
 from jobradar.filters import FilterConfig
 from jobradar.http import FetchError
 from jobradar.sources import (
@@ -188,12 +188,12 @@ def test_build_sources_from_config():
             Board("ashby", "c", "C"),
             Board("smartrecruiters", "D", "D"),
         ),
-        filters=FilterConfig.from_lists(title_include=["devops"]),
+        searches=(Search("jobs", "jobs", FilterConfig.from_lists(title_include=["devops"])),),
         feeds={
             "arbeitnow": {"pages": 2},
             "bundesagentur": {"days": 7},
             "jobicy": {},
-            "weworkremotely": {},
+            "weworkremotely": {"categories": ["devops", "product"]},
         },
     )
     labels = [source.label for source in build_sources(config)]
@@ -206,6 +206,7 @@ def test_build_sources_from_config():
         "bundesagentur/de",
         "jobicy/remote",
         "weworkremotely/devops",
+        "weworkremotely/product",
     ]
 
 
@@ -353,3 +354,14 @@ def test_we_work_remotely_reads_the_rss_feed():
     assert job.description == "We sponsor visas."
     assert job.published_at == datetime(2026, 10, 6, 10, tzinfo=UTC)
     assert job.key == "weworkremotely:devops:acme-devops-engineer"
+
+
+def test_we_work_remotely_reads_one_feed_per_category():
+    urls = []
+    feed = WeWorkRemotelyFeed("product", fetch=lambda url: urls.append(url) or WWR_FEED)
+    [job] = feed.fetch()
+    assert urls == ["https://weworkremotely.com/categories/remote-product-jobs.rss"]
+    assert job.key.startswith("weworkremotely:product:")
+    assert WeWorkRemotelyFeed().url().endswith("/remote-devops-sysadmin-jobs.rss")
+    with pytest.raises(ValueError, match="unknown category"):
+        WeWorkRemotelyFeed("marketing")

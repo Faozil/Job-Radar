@@ -65,6 +65,7 @@ jobs:
         env:
           TF_VAR_email_address: ${{ secrets.EMAIL_ADDRESS }}
           TF_VAR_email_app_password: ${{ secrets.EMAIL_APP_PASSWORD }}
+          TF_VAR_email_recipients: ${{ secrets.EMAIL_RECIPIENTS }}
           TF_VAR_alert_email: ${{ secrets.ALERT_EMAIL }}
         run: terraform plan -input=false -out=tfplan -var="region=${{ vars.AWS_REGION }}"
 
@@ -72,4 +73,5 @@ jobs:
         env:
           TF_VAR_email_address: ${{ secrets.EMAIL_ADDRESS }}
           TF_VAR_email_app_password: ${{ secrets.EMAIL_APP_PASSWORD }}
+          TF_VAR_email_recipients: ${{ secrets.EMAIL_RECIPIENTS }}
         run: terraform apply -input=false tfplan

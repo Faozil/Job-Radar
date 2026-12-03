@@ -46,6 +46,19 @@ variable "email_app_password" {
   }
 }
 
+variable "email_recipients" {
+  description = "Other addresses per search, like product=name@example.com; searches left out go to email_address (GitHub secret EMAIL_RECIPIENTS, optional)."
+  type        = string
+  default     = ""
+  ephemeral   = true
+  sensitive   = true
+
+  validation {
+    condition     = var.email_recipients == "" || can(regex("^\\s*[a-z][a-z0-9_-]*\\s*=\\s*[^@\\s;]+@", var.email_recipients))
+    error_message = "Write EMAIL_RECIPIENTS as search=address entries separated by ;, for example product=name@example.com."
+  }
+}
+
 variable "email_settings_version" {
   description = "Increase by one after changing the email secrets, so the next deploy writes them to SSM."
   type        = number

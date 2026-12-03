@@ -2,8 +2,8 @@
 
 Every six hours, Job Radar reads the public job boards of companies that hire in visa-friendly
 European countries and Canada, Germany's federal job board and a few remote-job feeds. It keeps the
-DevOps, SRE, platform and cloud roles, reads each ad for visa and relocation signals, and emails you
-only the **new** matches.
+roles each search looks for (DevOps and cloud roles in one, product managers in another), reads each
+ad for visa and relocation signals, and emails each search's **new** matches to its own address.
 
 It runs on AWS Lambda, is deployed with Terraform through GitHub Actions (OIDC, no stored keys), and
 stays inside AWS's always-free limits.
@@ -45,9 +45,9 @@ flowchart LR
 Each run:
 
 1. Fetches every board and feed in parallel. One that is down is reported, not fatal.
-2. Keeps roles whose **title** matches (DevOps, SRE, platform, cloud...) and whose **location** is in
-   a target country, or that are remote for EMEA or worldwide, and drops jobs already sent
-   (DynamoDB).
+2. For each search, keeps roles whose **title** matches (DevOps, SRE, platform, cloud... or product
+   manager and product owner) and whose **location** is in a target country, or that are remote for
+   EMEA or worldwide, and drops jobs already sent (DynamoDB).
 3. Reads each remaining ad sentence by sentence and labels it *mentions visa or relocation
    support*, *unclear*, *not mentioned* or *excludes sponsorship*. Some feeds only list titles, so
    their full ads are fetched at this point, for these few jobs only. Ads that exclude sponsorship,
@@ -55,8 +55,8 @@ Each run:
    Dutch, French and so on are flagged.
 4. Scores each ad against your skills: of the tools the ad names, how many you have, and which
    ones you don't.
-5. Emails the rest, sponsorship-friendly ads first and then the best fits, and only then records
-   them, so a failed email is retried on the next run.
+5. Sends each search its own email, sponsorship-friendly ads first and then the best fits, and only
+   then records them, so a failed email is retried on the next run.
 
 ## What it costs
 
@@ -170,6 +170,7 @@ make dry-run        # prints what would be sent right now
    |---|---|
    | `EMAIL_ADDRESS` | the Gmail address that sends and receives the digest |
    | `EMAIL_APP_PASSWORD` | the app password from step 1 |
+   | `EMAIL_RECIPIENTS` | optional: other addresses per search, as `search=address` entries separated by `;`, for example `product=name@example.com`. Searches left out go to `EMAIL_ADDRESS`. |
    | `ALERT_EMAIL` | optional: where AWS emails you if a run fails |
 
 3. **Settings > Secrets and variables > Actions > Variables**, add:
@@ -199,14 +200,22 @@ aws lambda invoke --region eu-west-1 --function-name job-radar \
 
 From now on, every push to `main` that changes `src/`, `config/` or `infra/main/` deploys itself.
 
-To change the Gmail address or app password later, update the secrets, increase
+To change the Gmail address, app password or recipients later, update the secrets, increase
 `email_settings_version` in [`infra/main/variables.tf`](infra/main/variables.tf) by one, and push.
 
 ## Configuration
 
 Everything lives in [`config/job-radar.toml`](config/job-radar.toml): the boards, the feeds, the
-title patterns, the locations, the remote regions and the languages to flag. Edit it, check it with
+searches, the locations, the remote regions and the languages to flag. Edit it, check it with
 `make check-boards` and `make dry-run`, then push.
+
+Each `[searches.<name>]` table is one email: its own `title_include` and `title_exclude` patterns,
+an optional `skills` list for the fit score, and a `title` for the subject line ("Job Radar: 12 new
+product roles"). The locations, remote regions, languages and visa rules in `[filters]` apply to
+every search. A search goes to `EMAIL_ADDRESS` unless the `EMAIL_RECIPIENTS` secret names other
+addresses for it, so no address ends up in this public file (for local runs, export
+`EMAIL_RECIPIENTS` the same way). The repository has two searches: `devops`, and `product` for
+product managers and product owners, junior to senior.
 
 To add a company, open its careers page and look at where the job links go:
 
@@ -224,17 +233,19 @@ The feeds each have a `[feeds.<name>]` section and can be switched off with `ena
 |---|---|
 | `bundesagentur` | Germany's federal job board, without recruitment and temp agencies. Not an official API: it is the one the agency's own site uses, [documented by bundesAPI](https://github.com/bundesAPI/jobsuche-api). |
 | `arbeitnow` | A German job board aggregator |
-| `weworkremotely` | Remote DevOps and sysadmin jobs (RSS) |
+| `weworkremotely` | Remote jobs by category (RSS): `devops` and `product` |
 | `jobicy` | Remote jobs by tag |
 
 `skip_german_ads = true` drops ads written in German, which is most of what the federal job board
-lists.
+lists. That is also why the federal job board, like the SmartRecruiters boards, is only searched
+with DevOps keywords: product roles come from the other company boards and the remote feeds.
 
-`[profile] skills` lists your tools, by the names in
+A search's `skills` list your tools, by the names in
 [`src/jobradar/skills.py`](src/jobradar/skills.py) (61 common DevOps tools, with aliases such as k8s
 and EKS for Kubernetes; other names match as whole words). Each email entry then shows a fit score,
 the tools you have that the ad names (most mentioned first, so you know what to put forward in your
-CV) and the ones it asks for that you don't list. A company's own product is ignored, so Datadog ads don't all ask for Datadog.
+CV) and the ones it asks for that you don't list. A company's own product is ignored, so Datadog
+ads don't all ask for Datadog.
 
 A few rules worth knowing:
 
@@ -262,12 +273,14 @@ than a scraper would.
 
 [`.github/workflows/radar.yml`](.github/workflows/radar.yml) runs the same code on GitHub
 Actions, free for public repositories. Start it from the Actions tab for a dry run, or uncomment its
-schedule and add `EMAIL_ADDRESS` and `EMAIL_APP_PASSWORD` as repository secrets to use it
-instead of AWS. It keeps the list of jobs already sent in the Actions cache.
+schedule and add `EMAIL_ADDRESS`, `EMAIL_APP_PASSWORD` and, if you use it, `EMAIL_RECIPIENTS` as
+repository secrets to use it instead of AWS. It keeps the list of jobs already sent in the Actions
+cache.
 
 ## Observability
 
-Each run prints one JSON line, so CloudWatch Logs Insights can query it directly:
+Each run prints one JSON line, with totals and counts per search, so CloudWatch Logs Insights can
+query it directly:
 
 ```text
 fields @timestamp, fetched, matched, new, notified, failed

@@ -64,9 +64,14 @@ data "aws_iam_policy_document" "lambda" {
   }
 
   statement {
-    sid       = "ReadEmailSettings"
-    actions   = ["ssm:GetParameter"]
-    resources = [aws_ssm_parameter.email_address.arn, aws_ssm_parameter.email_password.arn]
+    sid     = "ReadEmailSettings"
+    actions = ["ssm:GetParameter"]
+
+    resources = [
+      aws_ssm_parameter.email_address.arn,
+      aws_ssm_parameter.email_password.arn,
+      aws_ssm_parameter.email_recipients.arn,
+    ]
   }
 
   statement {
@@ -109,9 +114,10 @@ resource "aws_lambda_function" "radar" {
 
   environment {
     variables = {
-      SEEN_TABLE           = aws_dynamodb_table.seen.name
-      EMAIL_ADDRESS_PARAM  = aws_ssm_parameter.email_address.name
-      EMAIL_PASSWORD_PARAM = aws_ssm_parameter.email_password.name
+      SEEN_TABLE             = aws_dynamodb_table.seen.name
+      EMAIL_ADDRESS_PARAM    = aws_ssm_parameter.email_address.name
+      EMAIL_PASSWORD_PARAM   = aws_ssm_parameter.email_password.name
+      EMAIL_RECIPIENTS_PARAM = aws_ssm_parameter.email_recipients.name
     }
   }
 
